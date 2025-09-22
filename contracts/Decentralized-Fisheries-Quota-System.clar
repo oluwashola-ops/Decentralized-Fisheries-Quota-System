@@ -210,6 +210,41 @@
     ))
 )
 
+(define-public (split-quota (quota-id uint) (split-max-catch uint))
+    (let (
+        (quota-data (unwrap! (get-quota quota-id) ERR-NOT-FOUND))
+        (new-quota-id (var-get next-quota-id))
+    )
+    (begin
+        (asserts! (is-eq tx-sender (get owner quota-data)) ERR-UNAUTHORIZED)
+        (asserts! (get active quota-data) ERR-INACTIVE-QUOTA)
+        (asserts! (<= stacks-block-height (get valid-until quota-data)) ERR-EXPIRED-QUOTA)
+        (asserts! (is-eq (get current-catch-kg quota-data) u0) ERR-INVALID-AMOUNT)
+        (asserts! (> split-max-catch u0) ERR-INVALID-AMOUNT)
+        (asserts! (< split-max-catch (get max-catch-kg quota-data)) ERR-INVALID-AMOUNT)
+        (try! (nft-mint? fishing-quota new-quota-id tx-sender))
+        (map-set fishing-quotas
+            { quota-id: new-quota-id }
+            {
+                owner: tx-sender,
+                species: (get species quota-data),
+                max-catch-kg: split-max-catch,
+                current-catch-kg: u0,
+                region: (get region quota-data),
+                valid-until: (get valid-until quota-data),
+                active: true,
+                vessel-id: (get vessel-id quota-data)
+            }
+        )
+        (map-set fishing-quotas
+            { quota-id: quota-id }
+            (merge quota-data { max-catch-kg: (- (get max-catch-kg quota-data) split-max-catch) })
+        )
+        (var-set next-quota-id (+ new-quota-id u1))
+        (ok new-quota-id)
+    ))
+)
+
 (define-public (deactivate-quota (quota-id uint))
     (let (
         (quota-data (unwrap! (get-quota quota-id) ERR-NOT-FOUND))
