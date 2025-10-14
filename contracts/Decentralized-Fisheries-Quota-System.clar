@@ -7,6 +7,10 @@
 (define-constant ERR-ALREADY-EXISTS (err u105))
 (define-constant ERR-INACTIVE-QUOTA (err u106))
 (define-constant ERR-EXPIRED-QUOTA (err u107))
+(define-constant ERR-LISTING-NOT-FOUND (err u108))
+(define-constant ERR-QUOTA-NOT-LISTED (err u109))
+(define-constant ERR-INSUFFICIENT-FUNDS (err u110))
+(define-constant ERR-OWN-LISTING (err u111))
 
 (define-non-fungible-token fishing-quota uint)
 
@@ -52,6 +56,15 @@
     }
 )
 
+(define-map quota-listings
+    { quota-id: uint }
+    {
+        seller: principal,
+        price: uint,
+        listed-at: uint
+    }
+)
+
 (define-data-var next-record-id uint u1)
 
 (define-read-only (get-quota (quota-id uint))
@@ -68,6 +81,10 @@
 
 (define-read-only (is-authorized-verifier (verifier principal))
     (default-to false (map-get? authorized-verifiers verifier))
+)
+
+(define-read-only (get-listing (quota-id uint))
+    (map-get? quota-listings { quota-id: quota-id })
 )
 
 (define-read-only (get-quota-utilization (quota-id uint))
@@ -271,6 +288,58 @@
         (asserts! (is-eq tx-sender CONTRACT-OWNER) ERR-OWNER-ONLY)
         (ok (var-set contract-active true))
     )
+)
+
+(define-public (list-quota-for-sale (quota-id uint) (price uint))
+    (let (
+        (quota-data (unwrap! (get-quota quota-id) ERR-NOT-FOUND))
+    )
+    (begin
+        (asserts! (is-eq tx-sender (get owner quota-data)) ERR-UNAUTHORIZED)
+        (asserts! (get active quota-data) ERR-INACTIVE-QUOTA)
+        (asserts! (<= stacks-block-height (get valid-until quota-data)) ERR-EXPIRED-QUOTA)
+        (asserts! (> price u0) ERR-INVALID-AMOUNT)
+        (asserts! (is-none (get-listing quota-id)) ERR-ALREADY-EXISTS)
+        (ok (map-set quota-listings
+            { quota-id: quota-id }
+            {
+                seller: tx-sender,
+                price: price,
+                listed-at: stacks-block-height
+            }
+        ))
+    ))
+)
+
+(define-public (buy-quota (quota-id uint))
+    (let (
+        (listing-data (unwrap! (get-listing quota-id) ERR-LISTING-NOT-FOUND))
+        (quota-data (unwrap! (get-quota quota-id) ERR-NOT-FOUND))
+        (price (get price listing-data))
+        (seller (get seller listing-data))
+    )
+    (begin
+        (asserts! (not (is-eq tx-sender seller)) ERR-OWN-LISTING)
+        (asserts! (get active quota-data) ERR-INACTIVE-QUOTA)
+        (asserts! (<= stacks-block-height (get valid-until quota-data)) ERR-EXPIRED-QUOTA)
+        (try! (stx-transfer? price tx-sender seller))
+        (try! (nft-transfer? fishing-quota quota-id seller tx-sender))
+        (map-delete quota-listings { quota-id: quota-id })
+        (ok (map-set fishing-quotas
+            { quota-id: quota-id }
+            (merge quota-data { owner: tx-sender })
+        ))
+    ))
+)
+
+(define-public (cancel-listing (quota-id uint))
+    (let (
+        (listing-data (unwrap! (get-listing quota-id) ERR-LISTING-NOT-FOUND))
+    )
+    (begin
+        (asserts! (is-eq tx-sender (get seller listing-data)) ERR-UNAUTHORIZED)
+        (ok (map-delete quota-listings { quota-id: quota-id }))
+    ))
 )
 
 (define-read-only (get-contract-info)
